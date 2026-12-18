@@ -363,6 +363,17 @@ Když playback nevyjde, je záchrana: klip se vezme ze živého vedlejšího
 proudu dopředu. Přijde se o pre-roll, ale důkaz zůstane. Hlásí se to
 jako varování — je to zhoršený stav, ne rovnocenná cesta.
 
+Klip je **jediné místo, kde relay překódovává**: úsek se stáhne
+`-c copy` a pak se převede na H.264 (`avc1`) v nejvýš 1080p. Na důkaz
+to stačí a 4K by zbytečně ujídalo strop lokality. Zátěž je únosná —
+desítky vteřin u detekce v ostrém režimu, ne nepřetržitý proud.
+
+| Proměnná | Výchozí | Co dělá |
+|---|---|---|
+| `KLIPY_PRE_SEC` | `10` | vteřiny před detekcí |
+| `KLIPY_POST_SEC` | `30` | vteřiny po detekci |
+| `KLIPY_VYSKA` | `1080` | nejvyšší výška obrazu; menší zdroj se nezvětšuje |
+
 #### Zkouška klipu nanečisto
 
 ```bash
@@ -730,7 +741,8 @@ po přepnutí kamer to znamená buď starý soubor, nebo kameru, kterou
 někdo zapomněl přepnout.
 
 **Relay nikdy nepřekódovává** — devět kamer nepřetržitě by z VPS
-udělalo překódovací farmu.
+udělalo překódovací farmu. Jediná výjimka jsou krátké klipy kolem
+detekcí, viz Klipy kolem detekcí.
 
 Se `--zdroj` skript týž `.dav` přebalí i bez toho tagu a porovná — tím
 odliší vadu kamery od vady remuxu. Bez zdroje to nerozhodne a řekne to.

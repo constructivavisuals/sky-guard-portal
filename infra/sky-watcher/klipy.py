@@ -24,6 +24,17 @@ je přesně ten trvalý tok dat, kterého se tahle architektura zbavuje.
 
 Karta ten úsek už má. Stačí si o něj říct.
 
+═══ Proč se klip překódovává ═══════════════════════════════════════
+Kamera natáčí 4K a to by do Hetzneru šlo celé. Klip je ale důkaz,
+ne archiv: 1080p na to stačí a zabere zlomek místa proti stropu
+lokality. Jinde relay jen přebaluje (viz README, „Relay nikdy
+nepřekódovává“) — tady je to únosné, protože jde o desítky vteřin
+kolem detekce v ostrém režimu, ne o nepřetržitý proud devíti kamer.
+
+Stahuje se pořád `-c copy` a překódovává až stažený soubor. Kdyby se
+kódovalo rovnou z RTSP a enkodér nestíhal, brzdil by čtení z karty
+kamery.
+
 Cena je zpoždění: klip je k dispozici až asi minutu po události.
 Detekce sama letí do portálu hned, tou to nebrzdí — proto jsou to dvě
 služby a ne jedna.
@@ -62,8 +73,12 @@ SCAN_INTERVAL = float(os.environ.get("KLIPY_SCAN_SEC", "5"))
 
 # Kolik vteřin před a po detekci. Před: to podstatné se stane dřív,
 # než kamera člověka rozpozná. Po: aby bylo vidět, kam šel.
-PRE_SEC = int(os.environ.get("KLIPY_PRE_SEC", "15"))
-POST_SEC = int(os.environ.get("KLIPY_POST_SEC", "45"))
+PRE_SEC = int(os.environ.get("KLIPY_PRE_SEC", "10"))
+POST_SEC = int(os.environ.get("KLIPY_POST_SEC", "30"))
+
+# Nejvyšší výška obrazu klipu v pixelech. Zdroj se jen zmenšuje, nikdy
+# nezvětšuje — záchrana z vedlejšího proudu zůstane, jak je.
+VYSKA = int(os.environ.get("KLIPY_VYSKA", "1080"))
 
 # Jak dlouho po konci úseku se čeká, než se o něj kamera požádá.
 # Karta má vyrovnávací paměť a úsek na ní ještě chvíli není celý.
@@ -153,21 +168,59 @@ def nacti_ukol(cesta: Path) -> dict | None:
 
 def stahni(zdroj: str, cil: Path, delka: int) -> str | None:
     """
-    Vytáhne úsek do MP4. Vrací None při úspěchu, jinak popis chyby.
+    Vytáhne úsek do MP4 a překóduje ho. Vrací None při úspěchu, jinak
+    popis chyby.
 
-    `-c copy`: relay nikdy nepřekódovává, tady stejně jako jinde.
+    Dva kroky, viz hlavička: nejdřív `-c copy` vedle cíle, pak
+    `prekoduj` do cíle.
     `-an`: kamera posílá pcm_alaw, který se do MP4 zabalit nedá a bez
     tohohle by celý převod spadl — viz remux ve watcher.py.
     """
+    surovy = cil.with_name(f"{cil.stem}.zdroj{cil.suffix}")
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-rtsp_transport", "tcp",
         "-i", zdroj,
         "-t", str(delka),
         "-map", "0:v:0", "-c", "copy", "-an", "-tag:v", "avc1",
+        str(surovy),
+    ]
+    try:
+        chyba = _ffmpeg(cmd, surovy)
+        if chyba is not None:
+            cil.unlink(missing_ok=True)
+            return chyba
+        chyba = prekoduj(surovy, cil)
+        return None if chyba is None else f"překódování: {chyba}"
+    finally:
+        surovy.unlink(missing_ok=True)
+
+
+def prekoduj(zdroj: Path, cil: Path) -> str | None:
+    """
+    Překóduje klip na nejvýš VYSKA řádků, H.264 s kódem `avc1`.
+    Vrací None při úspěchu, jinak popis chyby.
+
+    `min(VYSKA,ih)`: menší zdroj se nezvětšuje. `-2` drží poměr stran
+    a sudou šířku, kterou yuv420p potřebuje. `yuv420p` a profil high
+    kvůli přehrávání v prohlížeči a na iPhonu.
+    """
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(zdroj),
+        "-map", "0:v:0", "-an",
+        "-vf", f"scale=-2:'min({VYSKA},ih)'",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+        "-profile:v", "high", "-pix_fmt", "yuv420p",
+        "-tag:v", "avc1",
         "-movflags", "+faststart",
         str(cil),
     ]
+    return _ffmpeg(cmd, cil)
+
+
+def _ffmpeg(cmd: list[str], cil: Path) -> str | None:
+    """Spustí ffmpeg. Vrací None, když vznikl neprázdný `cil`."""
     try:
         proc = subprocess.run(
             cmd, capture_output=True, text=True,
@@ -428,8 +481,8 @@ def main() -> int:
         )
 
     playback.KAMERY.obnov()
-    log.info("Klipy: fronta %s, %d s před a %d s po detekci",
-             FRONTA_DIR, PRE_SEC, POST_SEC)
+    log.info("Klipy: fronta %s, %d s před a %d s po detekci, nejvýš %dp",
+             FRONTA_DIR, PRE_SEC, POST_SEC, VYSKA)
 
     while True:
         prubeh()
