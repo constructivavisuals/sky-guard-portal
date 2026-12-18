@@ -193,12 +193,12 @@ export async function POST(request: NextRequest): Promise<Response> {
   // neupravil portál — a to se má poznat dřív než z toho, že se něco
   // chová divně.
   //
-  // U stavebních kamer se to nekontroluje: jejich schopnosti v portálu
-  // nikdo neudržuje, protože se nezakládají kvůli detekci, ale kvůli
-  // záznamu. Poznámka „hlásí, co neumí“ by u nich byla na každé
-  // detekci a přestala by se číst.
+  // U kamer, které obsluhuje relay (vyplněná lan_ip), se to
+  // nekontroluje: jejich schopnosti v portálu nikdo neudržuje, protože
+  // se nezakládají kvůli detekci, ale kvůli záznamu. Poznámka „hlásí,
+  // co neumí“ by u nich byla na každé detekci a přestala by se číst.
   const { raw: rawSPoznamkou, note: neocekavana } =
-    camera.ingest_mode === "ftp"
+    camera.lan_ip
       ? { raw: payload.raw, note: null }
       : markUnexpectedClass({
           raw: payload.raw,
@@ -363,11 +363,11 @@ export async function POST(request: NextRequest): Promise<Response> {
     ? await isSiteArmedNow(db, camera.site_id, receivedAt, "klip u detekce")
     : false;
 
-  // Stavební kamera bez zóny zásah nespouští. runDispatch by to sám
-  // přeskočil, ale zapsal by přitom varování „detekce bez zóny“ —
-  // u stavby je to normální stav, ne závada, a varování na každé
-  // události by přehlušilo ta skutečná.
-  if (camera.ingest_mode === "ftp" && !camera.zone_id) {
+  // Kamera u relaye (vyplněná lan_ip) bez zóny zásah nespouští.
+  // runDispatch by to sám přeskočil, ale zapsal by přitom varování
+  // „detekce bez zóny“ — u stavby je to normální stav, ne závada,
+  // a varování na každé události by přehlušilo ta skutečná.
+  if (camera.lan_ip && !camera.zone_id) {
     return Response.json(
       { detection_id: detection.id, dispatch: "skipped", klip },
       { status: 200 },

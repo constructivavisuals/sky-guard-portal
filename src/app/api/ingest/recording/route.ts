@@ -46,8 +46,9 @@ import { supabaseAdmin } from "@/lib/supabase-admin.ts";
 // ═══ Relay není kamera ═════════════════════════════════════════════
 // Podepisuje se vlastním tajemstvím, ne klíčem kamery — mluví za víc
 // kamer naráz a kameru pojmenuje sériovým číslem v těle. Kamera musí
-// být v portálu vedená jako `ingest_mode = 'ftp'`; kamera, která se
-// umí podepsat sama, si relay mluvit za sebe nenechá.
+// být v portálu vedená jako obsluhovaná relayem — s vyplněnou
+// `lan_ip`, stejně jako u podpisu detekce ve verify-camera.ts. Za
+// kameru bez ní relay mluvit nesmí.
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -65,7 +66,8 @@ function jsonError(status: number, error: string, detail?: unknown) {
 interface CameraRow {
   id: string;
   site_id: string;
-  ingest_mode: "http" | "ftp";
+  /** Vyplněná = kameru obsluhuje relay a smí za ni ohlásit záznam. */
+  lan_ip: string | null;
 }
 
 interface ExistingRow {
@@ -151,7 +153,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   // ── Kamera ─────────────────────────────────────────────────────
   const { data: camera, error: cameraError } = await db
     .from("cameras")
-    .select("id, site_id, ingest_mode")
+    .select("id, site_id, lan_ip")
     .eq("serial_number", payload.cameraSerial)
     .maybeSingle<CameraRow>();
 
@@ -168,13 +170,15 @@ export async function POST(request: NextRequest): Promise<Response> {
     return jsonError(404, "unknown_camera");
   }
 
-  if (camera.ingest_mode !== "ftp") {
-    // Kamera, která se umí podepsat sama, nemá důvod mluvit přes relay.
-    // Kdyby to prošlo, dal by se relayovým tajemstvím podvrhnout záznam
+  if (!camera.lan_ip) {
+    // Kameru, kterou relay neobsluhuje, nemá za co ohlašovat. Kdyby to
+    // prošlo, dal by se relayovým tajemstvím podvrhnout záznam
     // libovolné kamery v portálu.
-    console.warn("Ohlášení záznamu: kamera není vedená jako FTP", {
+    //
+    // Kód chyby zůstává `camera_not_ftp`: relay se řídí jen stavem 409
+    // a změna názvu by rozbila kontrakt bez užitku.
+    console.warn("Ohlášení záznamu: kamera nemá lan_ip, relay ji neobsluhuje", {
       camera_id: camera.id,
-      ingest_mode: camera.ingest_mode,
     });
     return jsonError(409, "camera_not_ftp");
   }
