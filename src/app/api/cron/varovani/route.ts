@@ -47,6 +47,11 @@ interface SiteRow {
   armed_from: string;
   armed_to: string;
   armed_days: IsoWeekday[];
+  /**
+   * Bez dronu se zásah nezakládá a detekce bez něj je normální stav.
+   * Migrace 20260914120000.
+   */
+  has_drone: boolean;
 }
 
 interface CameraRow {
@@ -85,7 +90,7 @@ export async function GET(request: NextRequest): Promise<Response> {
     .from("sites")
     .select(
       "id, name, dock_sn, recording_quota_bytes, timezone, armed_from, " +
-        "armed_to, armed_days",
+        "armed_to, armed_days, has_drone",
     )
     .returns<SiteRow[]>();
 
@@ -234,7 +239,8 @@ export async function GET(request: NextRequest): Promise<Response> {
       );
 
       for (const varovani of stuckWorkWarnings({
-        detectionsWithoutDispatch: bezZasahu.length,
+        // Lokalita bez dronu: detekce bez zásahu není závada.
+        detectionsWithoutDispatch: site.has_drone ? bezZasahu.length : 0,
         passagesWithoutRead: (vjezdy.data ?? []).length,
       })) {
         const posláno = await poslat("processing_stuck", varovani.key, {
