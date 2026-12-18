@@ -15,7 +15,7 @@ import {
   cutoffDateISO,
   expiredPaths,
   MAX_ANONYMIZE_PER_RUN,
-  MAX_DELETES_PER_RUN,
+  MAX_DELETES_PER_ROUND,
   passageAnonymization,
   RATE_LIMIT_RETENTION_MINUTES,
   retentionCutoff,
@@ -56,8 +56,18 @@ import { supabaseAdmin } from "@/lib/supabase-admin.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// Mazání jde po dávkách a lokalit může být víc.
+// Mazání jde v kolech, dokud práce nedojde — viz DELETE_DEADLINE_MS.
 export const maxDuration = 300;
+
+/**
+ * Do kdy od začátku běhu se smí začít další mazání.
+ *
+ * Funkce má maxDuration 300 s a cron volá curl s `-m 300`. Mazání
+ * dostane 200 s; zbytek je rezerva na volání, které začalo těsně před
+ * hranicí, na anonymizaci, úklid věder a zápis běhu. Co se nestihne,
+ * vezme zítřek a souhrn to ukáže jako `truncated`.
+ */
+const DELETE_DEADLINE_MS = 200_000;
 
 interface SiteRow {
   id: string;
@@ -125,50 +135,83 @@ export async function GET(request: NextRequest): Promise<Response> {
     /** Smazaná vědra rate limitu — klíč nese IP adresu. */
     rateLimitBuckets: 0,
     failed: 0,
-    /** Strop se vyčerpal a zbytek zůstal na příště. */
+    /** Kolik kol mazání proběhlo. */
+    rounds: 0,
+    /** Vypršel čas a zbytek zůstal na příště. */
     truncated: false,
   };
 
-  let zbyva = MAX_DELETES_PER_RUN;
+  // ── Mazání v kolech ────────────────────────────────────────────
+  // Jedno kolo smaže nejvýš MAX_DELETES_PER_ROUND. Kolo, které strop
+  // nevyčerpá, vzalo všechno, co šlo — práce došla. Jinak se jede
+  // znovu, dokud nevyprší DELETE_DEADLINE_MS. Nekonečné to být nemůže:
+  // další kolo začne jen po kole, které opravdu smazalo celý strop.
+  const zacatek = Date.now();
+  const casVyprsel = () => Date.now() - zacatek >= DELETE_DEADLINE_MS;
+  /**
+   * Co v tomhle běhu selhalo. Další kolo to nezkouší znovu: stejná
+   * chyba by se jen opakovala a nafukovala `failed`.
+   */
+  const selhalo = new Set<string>();
 
-  for (const site of sites ?? []) {
-    const cutoff = retentionCutoff(site.retention_days, now);
+  kola: for (;;) {
+    report.rounds += 1;
+    let zbyva = MAX_DELETES_PER_ROUND;
 
-    for (const druh of DRUHY) {
-      if (zbyva <= 0) {
-        report.truncated = true;
-        break;
+    for (const site of sites ?? []) {
+      if (zbyva <= 0) break;
+      const cutoff = retentionCutoff(site.retention_days, now);
+
+      for (const druh of DRUHY) {
+        if (zbyva <= 0) break;
+        const klic = `${site.id}:${druh.key}`;
+        if (selhalo.has(klic)) continue;
+        if (casVyprsel()) {
+          report.truncated = true;
+          break kola;
+        }
+
+        try {
+          const smazano = await uklidit(db, site, druh, cutoff, zbyva);
+          report.deleted[druh.key] += smazano;
+          zbyva -= smazano;
+        } catch (caught) {
+          // Selhání jednoho druhu ani jedné lokality nesmí shodit zbytek.
+          selhalo.add(klic);
+          report.failed += 1;
+          console.error("Úklid úložiště selhal", {
+            site_id: site.id,
+            druh: druh.key,
+            message: caught instanceof Error ? caught.message : String(caught),
+          });
+        }
       }
 
-      try {
-        const smazano = await uklidit(db, site, druh, cutoff, zbyva);
-        report.deleted[druh.key] += smazano;
-        zbyva -= smazano;
-      } catch (caught) {
-        // Selhání jednoho druhu ani jedné lokality nesmí shodit zbytek.
-        report.failed += 1;
-        console.error("Úklid úložiště selhal", {
-          site_id: site.id,
-          druh: druh.key,
-          message: caught instanceof Error ? caught.message : String(caught),
-        });
+      // Video z kamer: vlastní lhůta, vlastní úložiště, vlastní úklid.
+      const klicZaznamu = `${site.id}:recordings`;
+      if (zbyva > 0 && !selhalo.has(klicZaznamu)) {
+        if (casVyprsel()) {
+          report.truncated = true;
+          break kola;
+        }
+
+        try {
+          const smazano = await uklidZaznamy(db, site, now, zbyva);
+          report.deleted.recordings += smazano;
+          zbyva -= smazano;
+        } catch (caught) {
+          selhalo.add(klicZaznamu);
+          report.failed += 1;
+          console.error("Úklid záznamů selhal", {
+            site_id: site.id,
+            message: caught instanceof Error ? caught.message : String(caught),
+          });
+        }
       }
     }
 
-    // Video z kamer: vlastní lhůta, vlastní úložiště, vlastní úklid.
-    if (zbyva > 0) {
-      try {
-        const smazano = await uklidZaznamy(db, site, now, zbyva);
-        report.deleted.recordings += smazano;
-        zbyva -= smazano;
-      } catch (caught) {
-        report.failed += 1;
-        console.error("Úklid záznamů selhal", {
-          site_id: site.id,
-          message: caught instanceof Error ? caught.message : String(caught),
-        });
-      }
-    }
+    // Kolo, které strop nevyčerpalo, vzalo všechno, co šlo smazat.
+    if (zbyva > 0) break;
   }
 
   // ── Osobní údaje po lhůtě ──────────────────────────────────────

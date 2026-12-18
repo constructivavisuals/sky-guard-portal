@@ -19,13 +19,15 @@ export const DEFAULT_RETENTION_DAYS = 90;
 export const DEFAULT_CLIP_RETENTION_DAYS = 14;
 
 /**
- * Kolik souborů se smaže v jednom běhu.
+ * Kolik souborů se smaže v jednom kole.
  *
- * Strop je tu proto, že běh má konečný čas a mazání jde po dávkách;
- * co se nevejde, vezme zítřejší běh. Useknutí se vypisuje do souhrnu —
- * tiché by vypadalo jako „víc toho nebylo“.
+ * Běh maže v kolech, dokud práce nedojde nebo nevyprší čas — jinak by
+ * denní běh skluz nikdy nedohnal. Strop na kolo drží velikost jednoho
+ * dotazu; kolo, které ho nevyčerpá, vzalo všechno, co šlo. Useknutí
+ * časem se vypisuje do souhrnu — tiché by vypadalo jako „víc toho
+ * nebylo“.
  */
-export const MAX_DELETES_PER_RUN = 500;
+export const MAX_DELETES_PER_ROUND = 500;
 
 /** Po kolika souborech se volá úložiště. Supabase bere pole cest. */
 export const DELETE_BATCH = 50;

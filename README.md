@@ -968,8 +968,10 @@ Cesta se nuluje **až po** úspěšném smazání. Kdyby se zapsala dřív
 a mazání selhalo, soubor by v úložišti zůstal navždy a nikdo by o něm
 nevěděl.
 
-Jeden běh smaže nejvýš 500 souborů; zbytek vezme zítřek a useknutí je
-vidět v souhrnu jako `truncated`.
+Běh maže v kolech po 500 souborech, dokud práce nedojde, nejdéle
+200 s (rezerva do 300 s je na anonymizaci a zápis běhu). Skluz se tak
+dožene během jednoho běhu; co se nestihne, vezme zítřek a useknutí je
+vidět v souhrnu jako `truncated`, počet kol jako `rounds`.
 
 ### Osobní údaje po lhůtě
 
