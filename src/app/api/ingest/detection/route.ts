@@ -35,8 +35,8 @@ import { supabaseAdmin } from "@/lib/supabase-admin.ts";
 // ═══ Dva druhy volajících ══════════════════════════════════════════
 // Kamera u brány se podepisuje vlastním klíčem. Stavební kamera to
 // neumí; její události přeposílá relay na VPS podepsané RELAY_SECRET.
-// Kdo se za kterou smí podepsat, rozhoduje `ingest_mode` v databázi —
-// viz verify-camera.ts.
+// Relay smí mluvit za kameru, kterou obsluhuje (má vyplněnou `lan_ip`)
+// — viz verify-camera.ts.
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

@@ -22,17 +22,22 @@ import {
 // projde na druhý a zaloguje se — z logu je pak vidět, kolik jich
 // zbývá.
 //
-// ═══ Za FTP kameru mluví relay ═════════════════════════════════════
-// Stavební kamera se nepodepisuje: neumí to. Události z ní přeposílá
-// relay na VPS, který drží vlastní RELAY_SECRET a kameru pojmenuje
-// sériovým číslem v těle.
+// ═══ Za kameru, kterou obsluhuje relay, mluví relay ════════════════
+// Relay na VPS drží vlastní RELAY_SECRET, události přeposílá za kamery
+// na lokalitě a kameru pojmenuje sériovým číslem v těle. Stavební
+// kamera se sama podepsat neumí, takže za ni nemluví nikdo jiný.
 //
-// Rozhoduje o tom `ingest_mode` v databázi, ne hlavička požadavku.
-// Kdyby si volající směl vybrat, kterým tajemstvím se ověří, stačila
-// by kompromitace VPS k podvržení detekce z LIBOVOLNÉ kamery
-// v portálu — včetně těch u brány, na které visí otevírání závory.
-// Kamera, která se umí podepsat sama, si relay mluvit za sebe nenechá;
-// je to táž hranice jako u ohlášení záznamu.
+// Hranici neurčuje `ingest_mode`, ale to, jestli kameru relay
+// obsluhuje: má v databázi vyplněnou `lan_ip`. Stejné pravidlo jako
+// v /api/relay/cameras — relay se k jiným kamerám nepřipojuje, takže
+// za ně nemá co hlásit. U takové kamery se relay zkouší první; když
+// nesedí a kamera se umí podepsat sama, ověří se dál jejím klíčem.
+//
+// Rozhoduje databáze, ne hlavička požadavku. Kdyby si volající směl
+// vybrat, kterým tajemstvím se ověří, stačila by kompromitace VPS
+// k podvržení detekce z LIBOVOLNÉ kamery v portálu. Kamera bez
+// `lan_ip` si relay mluvit za sebe nenechá. Ohlášení záznamu má
+// hranici zatím pořád podle `ingest_mode`.
 // ═══════════════════════════════════════════════════════════════════
 
 /**
@@ -70,21 +75,16 @@ export function verifyForCamera(options: {
   const { rawBody, signature, timestamp, now, secrets, camera } = options;
   const base = { rawBody, signature, timestamp, now };
 
-  // ── FTP kamera: podepisuje se relay ──────────────────────────────
-  if (camera?.ingest_mode === "ftp") {
-    const relay = options.relaySecrets ?? [];
-    if (relay.length === 0) {
-      console.error("FTP kamera hlásí, ale RELAY_SECRET není nastavený", {
-        camera_id: camera.id,
-        site_id: camera.site_id,
-      });
-      return { valid: false, reason: "signature_mismatch" };
-    }
+  const relay = options.relaySecrets ?? [];
+  /** Kamera, kterou obsluhuje relay — jen za ni smí mluvit. */
+  const obsluhujeRelay = Boolean(camera?.lan_ip);
 
-    let posledniRelay: SignatureResult = {
-      valid: false,
-      reason: "signature_mismatch",
-    };
+  // ── Relay první ──────────────────────────────────────────────────
+  let posledniRelay: SignatureResult = {
+    valid: false,
+    reason: "signature_mismatch",
+  };
+  if (camera && obsluhujeRelay) {
     for (const [index, secret] of relay.entries()) {
       const result = verifySignature({ ...base, secret });
       if (result.valid) {
@@ -98,8 +98,32 @@ export function verifyForCamera(options: {
       }
       posledniRelay = result;
     }
+  }
+
+  // ── FTP kamera: jiný podpis než od relaye nemá ──────────────────
+  // Sama se podepsat neumí a INGEST_SECRET za ni nemluví — jinak by
+  // kdokoli s hlavním tajemstvím obešel hranici relaye.
+  if (camera?.ingest_mode === "ftp") {
+    if (!obsluhujeRelay) {
+      console.error("FTP kamera hlásí, ale nemá lan_ip — relay za ni nemluví", {
+        camera_id: camera.id,
+        site_id: camera.site_id,
+      });
+      return { valid: false, reason: "signature_mismatch" };
+    }
+    if (relay.length === 0) {
+      console.error("FTP kamera hlásí, ale RELAY_SECRET není nastavený", {
+        camera_id: camera.id,
+        site_id: camera.site_id,
+      });
+      return { valid: false, reason: "signature_mismatch" };
+    }
     return posledniRelay;
   }
+
+  // ── Kamera s vlastním podpisem ───────────────────────────────────
+  // Sem dojde i kamera s lan_ip, u které relay nesedl: podepsat se
+  // umí i sama.
 
   const serial = camera?.serial_number;
   /** Kamera bez otisku se ověřuje společným tajemstvím — jako dřív. */

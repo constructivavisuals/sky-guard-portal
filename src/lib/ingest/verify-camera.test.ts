@@ -27,6 +27,8 @@ function camera(secret: string): IngestCameraRow {
     ingest_secret_hash: cameraKeyFingerprint(deriveCameraKey(secret, SERIAL, 1)),
     ingest_key_version: 1,
     ingest_mode: "http",
+    // Kamera u brány: relay ji neobsluhuje.
+    lan_ip: null,
     detects_person: true,
     detects_vehicle: true,
     reads_plate: false,
@@ -147,18 +149,28 @@ describe("ingestSecrets", () => {
   });
 });
 
-// ═══ Relay za stavební kameru ══════════════════════════════════════
-// Stavební kamera se podepsat neumí. Události přeposílá relay, který
-// drží vlastní tajemství. Rozhoduje o tom ingest_mode v databázi —
-// kdyby si to volající směl vybrat hlavičkou, stačila by kompromitace
-// VPS k podvržení detekce od kamery u brány.
+// ═══ Relay za kameru, kterou obsluhuje ═════════════════════════════
+// Relay drží vlastní tajemství a smí mluvit jen za kameru s vyplněnou
+// lan_ip. Rozhoduje o tom databáze — kdyby si to volající směl vybrat
+// hlavičkou, stačila by kompromitace VPS k podvržení detekce od
+// kterékoli kamery. Stavební kamera se sama podepsat neumí.
 
 const RELAY = "relay-tajemstvi";
 const RELAY_STARE = "relay-predchozi";
 
-/** Stavební kamera: režim ftp, žádný vlastní klíč. */
+/** Stavební kamera: režim ftp, žádný vlastní klíč, obsluhuje ji relay. */
 function ftpKamera(): IngestCameraRow {
-  return { ...camera(NOVE), ingest_mode: "ftp", ingest_secret_hash: null };
+  return {
+    ...camera(NOVE),
+    ingest_mode: "ftp",
+    ingest_secret_hash: null,
+    lan_ip: "192.168.1.60",
+  };
+}
+
+/** HTTP kamera s vlastním klíčem, kterou zároveň obsluhuje relay. */
+function httpKameraURelaye(): IngestCameraRow {
+  return { ...camera(NOVE), lan_ip: "192.168.1.50" };
 }
 
 function overitSRelayem(
@@ -206,12 +218,39 @@ describe("verifyForCamera — relay", () => {
     assert.equal(r.valid, false);
   });
 
-  it("relay se NEsmí podepsat za kameru, která se umí podepsat sama", () => {
-    // Tohle je ta věta, kvůli které je rozhodnutí v databázi: kamera
-    // u brány otevírá závoru, a relay na VPS k ní nesmí mít cestu.
-    const brana = camera(NOVE); // ingest_mode: "http"
+  it("relay se NEsmí podepsat za kameru bez lan_ip", () => {
+    // Tohle je ta věta, kvůli které je rozhodnutí v databázi: kamera,
+    // kterou relay neobsluhuje (typicky u brány), k němu nesmí mít
+    // cestu ani po kompromitaci VPS.
+    const brana = camera(NOVE); // ingest_mode: "http", lan_ip: null
     const r = overitSRelayem(brana, relayPodpis(RELAY), [RELAY]);
     assert.equal(r.valid, false);
+  });
+
+  it("relay se NEsmí podepsat ani za FTP kameru bez lan_ip", () => {
+    const bezAdresy = { ...ftpKamera(), lan_ip: null };
+    const r = overitSRelayem(bezAdresy, relayPodpis(RELAY), [RELAY]);
+    assert.equal(r.valid, false);
+  });
+
+  it("relay se podepíše za HTTP kameru, kterou obsluhuje", () => {
+    const r = overitSRelayem(httpKameraURelaye(), relayPodpis(RELAY), [RELAY]);
+    assert.equal(r.valid, true);
+    assert.equal(r.valid && r.actor, "relay");
+    assert.equal(r.valid && r.usedPrevious, false);
+  });
+
+  it("HTTP kamera u relaye se pořád umí podepsat sama", () => {
+    // Relay nesedl → pokračuje se jejím vlastním klíčem.
+    const r = overitSRelayem(httpKameraURelaye(), podpis(NOVE), [RELAY]);
+    assert.equal(r.valid, true);
+    assert.equal(r.valid && r.actor, "camera");
+  });
+
+  it("HTTP kamera u relaye bez RELAY_SECRET jede na vlastní klíč", () => {
+    const r = overitSRelayem(httpKameraURelaye(), podpis(NOVE), []);
+    assert.equal(r.valid, true);
+    assert.equal(r.valid && r.actor, "camera");
   });
 
   it("HTTP kamera se pořád podepisuje sama", () => {

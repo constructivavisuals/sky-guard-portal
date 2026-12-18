@@ -25,10 +25,16 @@ export interface IngestCameraRow {
    * to 'http': FTP kamery zavedla tatáž migrace, takže na schématu
    * bez ní žádná neexistuje a dosazení nic netvrdí navíc.
    *
-   * Rozhoduje o tom, KDO se za kameru smí podepsat — viz
-   * verify-camera.ts.
+   * FTP kamera se sama podepsat neumí, takže INGEST_SECRET za ni
+   * nemluví — viz verify-camera.ts.
    */
   ingest_mode: "http" | "ftp";
+  /**
+   * Adresa kamery v LAN lokality. Vyplněná = kameru obsluhuje relay
+   * a smí se za ni podepsat RELAY_SECRET — viz verify-camera.ts.
+   * Ve schématu od první migrace, žebřík variant ji proto neřeší.
+   */
+  lan_ip: string | null;
   zone_id: string | null;
   serial_number: string | null;
   /** NULL = kamera se ještě podepisuje společným INGEST_SECRET. */
@@ -90,7 +96,7 @@ function columns(
   const vyska = hasRth ? ", rth_altitude" : "";
   const rezim = hasMode ? ", ingest_mode" : "";
   return (
-    `id, site_id, zone_id, serial_number${rezim}${klic}${umi}, ` +
+    `id, site_id, zone_id, serial_number, lan_ip${rezim}${klic}${umi}, ` +
     `sites(id, cooldown_seconds, timezone, dock_sn${vyska}), ` +
     `zones(id, name, enabled, location, default_level${trasa})`
   );
