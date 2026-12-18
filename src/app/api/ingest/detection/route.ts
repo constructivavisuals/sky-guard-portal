@@ -356,11 +356,12 @@ export async function POST(request: NextRequest): Promise<Response> {
   // tam být mají, a záznam je stejně na kartě v kameře. Do Hetzneru
   // patří jen to, co se stalo, když tam nikdo být neměl.
   //
-  // Jen u stavebních kamer: ty ostatní klipy nepořizují vůbec.
-  const klip =
-    camera.ingest_mode === "ftp"
-      ? await isSiteArmedNow(db, camera.site_id, receivedAt, "klip u detekce")
-      : false;
+  // Jen u kamer, které obsluhuje relay (vyplněná lan_ip) — klip
+  // pořizuje on, k ostatním se nepřipojuje. Stejná hranice jako
+  // u podpisu ve verify-camera.ts, ne ingest_mode.
+  const klip = camera.lan_ip
+    ? await isSiteArmedNow(db, camera.site_id, receivedAt, "klip u detekce")
+    : false;
 
   // Stavební kamera bez zóny zásah nespouští. runDispatch by to sám
   // přeskočil, ale zapsal by přitom varování „detekce bez zóny“ —
