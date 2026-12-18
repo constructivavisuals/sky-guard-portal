@@ -147,7 +147,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   const { data, error } = await db
     .from("cameras")
     .select("id, name, site_id, serial_number")
-    .eq("ingest_mode", "ftp")
+    .not("lan_ip", "is", null)
     .neq("status", "decommissioned")
     .order("name")
     .returns<CameraRow[]>();
