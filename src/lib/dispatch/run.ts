@@ -178,6 +178,8 @@ export interface DispatchNotification {
   objectClass: DetectionObjectClass;
   /** Ruční zásah z portálu — v textu se nesmí tvářit jako detekce. */
   manual?: boolean;
+  /** Kód chyby z odpovědi zásahu — `failed` má víc příčin než FlightHub. */
+  error?: string | null;
 }
 
 /**
@@ -699,6 +701,7 @@ export async function runDispatch(
           level: row.level_sent,
           objectClass: resolved.objectClass,
           manual: Boolean(resolved.manual),
+          error: responseError(row.response),
         });
       } catch (error) {
         console.error("Notifikace o zásahu selhala", {
@@ -761,6 +764,15 @@ async function insertFlight(plan: FlightPlan): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+/** Kód chyby z odpovědi zásahu, pokud tam nějaký je. */
+function responseError(response: DispatchRow["response"]): string | null {
+  if (!response || typeof response !== "object" || Array.isArray(response)) {
+    return null;
+  }
+  const error = (response as Record<string, unknown>).error;
+  return typeof error === "string" ? error : null;
+}
+
 /**
  * Notifikace o zásahu.
  *
@@ -794,7 +806,9 @@ async function notifyDispatch(input: DispatchNotification): Promise<NotifyResult
 
   const duvod =
     input.outcome === "failed"
-      ? "Odeslání do FlightHubu selhalo."
+      ? input.error === "zone_without_wayline"
+        ? "Zóna nemá přiřazenou trasu."
+        : "Odeslání do FlightHubu selhalo."
       : `${DISPATCH_OUTCOME_LABELS[input.outcome]}.`;
 
   return notify({
